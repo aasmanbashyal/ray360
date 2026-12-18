@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.3 · 2026-12-18
+
+- Same-size views and whole-pixel padding with unchanged interpolation bypass resampling.
+- Experimental spherical IoU and NMS use geometric intersection for perspective boxes
+  and aligned panoramas. Other pairs use samples concentrated inside the regions.
+- Raised the default map cache limit from 128 to 256 MiB. Added `MapCache.for_views()`
+  and retained a reusable subset during sequential scans under smaller budgets.
+- Restricted multi-face cubemap box rasterization to conservative bounds.
+- Closed polar caps at the panorama seam and omitted artificial border strokes in overlays.
+- Converted NumPy scalars in projection, timestamp and annotation records for JSON export.
+
 ## 0.3.2 · 2026-11-18
 
 - On Windows, `write_image(..., overwrite=True)` can again update a file held open by a reader that shares write access. The update happens in place when the reader blocks replacement.

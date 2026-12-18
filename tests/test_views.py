@@ -11,6 +11,45 @@ def panorama():
     return Panorama(np.ones((100, 200, 3), np.uint8), source_id="capture", timestamp=1.25)
 
 
+def test_identity_preprocessing_skips_sampling_and_keeps_pixel_ownership(monkeypatch):
+    view = panorama().view(Perspective(32, 16)).letterbox(32, 32)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("An identity transform should not sample")
+
+    monkeypatch.setattr("ray360.panorama.sample", unexpected)
+    for result in (view.letterbox(32, 32), view.resize(32, 32)):
+        assert view.provenance() == result.provenance()
+        np.testing.assert_array_equal(view.image, result.image)
+        assert not np.shares_memory(view.image, result.image)
+    padded = view.letterbox(32, 40)
+    np.testing.assert_array_equal(padded.image[4:-4], view.image)
+    assert not padded.image[~padded.valid].any()
+    assert padded.transform == view.transform.letterbox(32, 40)
+
+
+def test_numpy_scalar_json_round_trip():
+    source = Equirectangular(64, 32, yaw=np.float32(10), pitch=np.int64(5))
+    view = Panorama(np.ones((32, 64)), source, timestamp=np.float32(0.5)).view(
+        Perspective(32, 16, roll=np.float32(12), hfov=np.float32(80))
+    )
+    record = json.loads(json.dumps(view.provenance(), allow_nan=False))
+    assert record["timestamp"] == 0.5
+    timestamp = 2**60 + 1
+    large = replace(view, timestamp=np.int64(timestamp))
+    assert json.loads(json.dumps(large.provenance()))["timestamp"] == timestamp
+    assert ViewTransform.from_dict(record["transform"]) == view.transform
+    attrs = {"values": [np.float32(0.5), {"visible": np.bool_(True)}]}
+    box = Box2D(0, 0, 8, 8, label=np.int64(2), track_id=np.uint64(2**63 + 1), attributes=attrs)
+    region = view.map_boxes([box])[0]
+    data = json.loads(json.dumps(region.to_dict(), allow_nan=False))
+    assert type(attrs["values"][0]) is np.float32
+    assert data["box"]["attributes"]["values"] == [0.5, {"visible": True}]
+    assert type(data["box"]["track_id"]) is int and data["box"]["track_id"] == 2**63 + 1
+    assert type(data["box"]["label"]) is int
+    assert type(region).from_dict(data) == region
+
+
 @pytest.mark.parametrize(
     "yaw,pitch,roll", [(0, 0, 0), (179, 25, 30), (-179, -30, -25), (30, 90, 45)]
 )

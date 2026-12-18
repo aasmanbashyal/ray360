@@ -6,6 +6,7 @@ from ray360 import (
     Equirectangular,
     MapCache,
     Panorama,
+    SphericalRegion,
     cube_projections,
     from_cubemap,
     from_cubemap_cross,
@@ -147,6 +148,32 @@ def test_reverse_cross_joins_faces_and_splits_only_at_the_target_seam():
     left, right = sorted((polygon.bbox() for polygon in wrapped), key=lambda bbox: bbox.x1)
     assert left.x1 == 0 and right.x2 == target.width
     assert left.x2 < 30 and right.x1 > 330
+
+
+@pytest.mark.parametrize("rotation", [(0, 0, 0), (-45, 0, 0), (21, 67, 8), (180, -60, 90)])
+def test_cross_union_matches_full_grid_including_seams_and_poles(rotation):
+    size = 32
+    target = Equirectangular(137, 73, *rotation)
+    faces = cube_projections(size)
+    boxes = [(60.5, 38.3, 75.2, 57.5), (32, 0, 64, 66), (0, 0, 128, 96), (63.99, 43, 64.01, 44)]
+    _, groups = from_cubemap_cross(np.zeros((96, 128), np.uint8), target, boxes=boxes)
+    for (left, top, right, bottom), group in zip(boxes, groups, strict=True):
+        expected = np.zeros((73, 137), bool)
+        for name, (x, y) in zip(
+            faces, [(32, 32), (64, 32), (96, 32), (0, 32), (32, 0), (32, 64)], strict=True
+        ):
+            lo = np.maximum([0, 0], [left - x, top - y])
+            hi = np.minimum([size, size], [right - x, bottom - y])
+            if (hi > lo).all():
+                expected |= SphericalRegion(Box2D(*lo, *hi), faces[name]).rasterize(target)
+        # Each vertical pixel edge toggles the row's even-odd fill.
+        actual = np.zeros_like(expected)
+        for polygon in group:
+            v = polygon.vertices.astype(int)
+            for a, b in zip(v, np.roll(v, -1, axis=0), strict=True):
+                if a[0] == b[0]:
+                    actual[min(a[1], b[1]), : a[0]] ^= True
+        np.testing.assert_array_equal(actual, expected)
 
 
 def test_reverse_cross_validates_layout_and_boxes():

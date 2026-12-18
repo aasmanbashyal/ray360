@@ -33,6 +33,8 @@ class _Projection(ABC):
     def __post_init__(self) -> None:
         positive_int(self.width, "width")
         positive_int(self.height, "height")
+        for name in ("yaw", "pitch", "roll"):
+            object.__setattr__(self, name, float(getattr(self, name)))
         rotation_matrix(self.yaw, self.pitch, self.roll)
 
     @property
@@ -96,6 +98,7 @@ class Perspective(_Projection):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        object.__setattr__(self, "hfov", float(self.hfov))
         if not 0 < self.hfov < 180:
             raise ValueError("Perspective hfov must be between 0 and 180 degrees (exclusive).")
 

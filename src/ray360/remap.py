@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from threading import RLock
@@ -186,12 +187,28 @@ class ProjectionMap:
 class MapCache:
     """Thread-safe LRU with a byte budget. Oversized maps are returned without caching."""
 
-    def __init__(self, max_bytes: int = 128 * 1024 * 1024):
+    def __init__(self, max_bytes: int = 256 * 1024 * 1024):
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0:
             raise ValueError("max_bytes must be nonnegative.")
         self._max_bytes = max_bytes
         self._maps: OrderedDict[tuple[Equirectangular, Perspective], ProjectionMap] = OrderedDict()
         self._lock = RLock()
+
+    @classmethod
+    def for_views(cls, targets: Iterable[Perspective]) -> MapCache:
+        """Budget exactly one source's maps for the distinct target views."""
+        return cls(sum(cls._map_bytes(target) for target in set(targets)))
+
+    @staticmethod
+    def _map_bytes(target: Perspective) -> int:
+        if not isinstance(target, Perspective):
+            raise TypeError("MapCache.for_views expects Perspective targets.")
+        # ProjectionMap.build stores two float32 coordinates and one boolean.
+        return (
+            target.width
+            * target.height
+            * (2 * np.dtype(np.float32).itemsize + np.dtype(bool).itemsize)
+        )
 
     @property
     def nbytes(self) -> int:

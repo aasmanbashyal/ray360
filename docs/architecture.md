@@ -29,7 +29,9 @@ The Rust provider can load and sample without importing Ray360. The optional
 plan. It samples the source panorama once per frame and returns a `View` with
 the retained transform. With the automatic engine it uses NumPy for unsupported
 array dtypes, layouts, and source dimensions. A fused view can produce different
-pixels from eager crop, resize, and letterbox because each eager step resamples.
+pixels from eager crop, resize, and letterbox because eager operations can
+resample multiple times. Identity operations and integer padding with unchanged
+interpolation use a direct copy.
 
 The core and Rust distributions each require NumPy. The core's `image` extra
 installs Pillow for file I/O and overlays. The Rust distribution's `ray360`

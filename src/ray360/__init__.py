@@ -13,7 +13,7 @@ from .projections import Equirectangular, Perspective, coverage_views
 from .remap import MapCache, ProjectionMap
 from .transforms import ViewTransform
 
-__version__ = "0.3.2"
+__version__ = "0.3.3"
 
 __all__ = [
     "Box2D",

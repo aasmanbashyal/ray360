@@ -55,7 +55,9 @@ Nonfinite coordinates and zero/nonfinite rays raise `ValueError`.
 return new views. A crop must lie within the current image. Fractional crop origins
 and fractional symmetric letterbox padding are retained in the transform.
 
-Each operation resamples the current pixels. Repeated resizing can lose image
+Identity transforms and integer padding with unchanged interpolation copy the
+pixels into an independent array. Fractional padding and scaling resample the
+current pixels. Repeated resizing can lose image
 detail even though inverse coordinates remain accurate. Sampling defaults to the
 view's existing interpolation setting; a method's `interpolation=` overrides it.
 Nearest sampling preserves label IDs. Integer bilinear results round back to the
@@ -72,6 +74,20 @@ and combine them with this geometric mask.
 boxes entirely outside content. For one-to-one correspondence, call
 `view.transform.map_box(box)` for each prediction and retain its `None` results.
 
+## Repeated views
+
+`MapCache()` stores up to 256 MiB of coordinate and validity arrays, allocated
+as needed. Each target pixel takes nine bytes. For a fixed list of directions,
+`cache = MapCache.for_views(targets)` sets the exact budget for one source
+projection, including its orientation. This consumes the iterable, so save
+a list if the targets come from a generator. To limit memory explicitly, use
+`MapCache(max_bytes=...)`. Passing zero disables storage.
+
+When the budget is smaller than the full set, `panorama.views(targets, cache=cache)`
+caches the first distinct targets that fit and computes the remaining views
+without evicting that subset. Individual `panorama.view()` calls use normal LRU
+eviction. A cache shared with other workloads can still evict entries.
+
 ## Regions and rendering
 
 `SphericalRegion(box, projection)` retains its source definition. This avoids the
@@ -85,13 +101,15 @@ membership at target pixel centers in row chunks.
 `polygons(target, samples_per_edge=32)` returns visible boundary pieces:
 
 - Perspective-source boxes sample every edge. Panorama output unwraps longitude,
-  splits the seam, and closes pole caps. Increase sampling for tighter boundary
+  splits the seam, and closes pole caps at the panorama edges. Increase sampling for tighter boundary
   approximation. Perspective targets clip in 3D before perspective division.
 - Panorama-source boxes use raster contours at the target resolution. This preserves
   wide regions, both poles, and rotated interiors. Subpixel features can disappear;
   increase output resolution when needed.
 
 Combine polygon rings with even-odd filling. `is_hole` identifies raster holes.
+On an equirectangular target, `overlay` omits polygon closure lines along the
+image border. Pass the projection when drawing precomputed panorama polygons.
 `boxes(target)` encloses outer polygon components and excludes holes; these are
 approximate image rectangles, not exact transformed detection boxes.
 
@@ -109,6 +127,9 @@ It intentionally does not represent arbitrary affine rotations or shears.
 `View.provenance()` contains source ID, caller-supplied timestamp, interpolation,
 and the transform. Timestamps have no implicit time base or decoder semantics.
 Application code writes sidecars and retains any additional identifiers.
+Serialization converts NumPy numeric and boolean scalars in metadata to Python
+values, including values in nested lists and dictionaries. Keep custom attributes
+JSON-compatible with string keys. Convert arrays to lists before serialization.
 
 ## Cubemap conversion
 

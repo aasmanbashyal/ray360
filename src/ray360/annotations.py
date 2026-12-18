@@ -18,6 +18,19 @@ from .projections import (
 )
 
 
+def _json_scalars(value: Any) -> Any:
+    """Convert NumPy scalars without mutating application-owned metadata."""
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, (np.integer, np.bool_)):
+        return value.item()
+    if isinstance(value, dict):
+        return {key: _json_scalars(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_json_scalars(item) for item in value]
+    return value
+
+
 @dataclass(frozen=True, kw_only=True)
 class _Metadata:
     label: str | int | None = None
@@ -74,7 +87,7 @@ class Box2D(_Metadata):
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {"xyxy": self.xyxy.tolist(), **self.metadata()}
+        return {"xyxy": self.xyxy.tolist(), **_json_scalars(self.metadata())}
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> Box2D:
@@ -197,7 +210,16 @@ class SphericalRegion:
         if abs(x[-1] - x[0]) > target.width * 0.5:
             north = self.contains(np.array([0, 1, 0]) @ target.rotation.T)
             pole_y = 0 if north else target.height
-            boundary = np.concatenate((boundary, [[x[-1], pole_y], [x[0], pole_y]]))
+            # Every meridian exits the convex polar cap once. Start the ring at
+            # the panorama seam so its closure never cuts through the interior.
+            if x[-1] < x[0]:
+                boundary = boundary[::-1]
+            seam = np.ceil(boundary[0, 0] / target.width) * target.width
+            y = np.interp(seam, boundary[:, 0], boundary[:, 1])
+            edge = xy[:-1]
+            edge = edge[np.argsort(edge[:, 0])]
+            cap = np.vstack(([0, y], edge, [target.width, y], [target.width, pole_y], [0, pole_y]))
+            return self._polygons([cap])
         lo, hi = int(np.floor(np.min(x) / target.width)), int(np.floor(np.max(x) / target.width))
         return self._polygons(
             [

@@ -10,7 +10,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from . import remap
 from .annotations import Box2D, Polygon2D, SphericalRegion, _mask_to_polygons
-from .geometry import positive_int
+from .geometry import angular_distance, positive_int
 from .panorama import Panorama
 from .projections import Equirectangular, Perspective
 from .remap import DEFAULT_CACHE, Interpolation, MapCache, ProjectionMap, sample, validate_image
@@ -138,7 +138,9 @@ def from_cubemap_cross(
     if draw_boxes:
         from .image import overlay
 
-        pixels = overlay(pixels, (polygon for group in mapped for polygon in group))
+        pixels = overlay(
+            pixels, (polygon for group in mapped for polygon in group), projection=target
+        )
     return pixels, mapped
 
 
@@ -166,10 +168,39 @@ def _cross_box_polygons(
         return pieces[0].polygons(target)
 
     # Trace the union perimeter across shared cube edges.
-    mask = pieces[0].rasterize(target)
-    for piece in pieces[1:]:
-        mask |= piece.rasterize(target)
+    mask = np.zeros((target.height, target.width), dtype=bool)
+    for piece in pieces:
+        _paint_piece(mask, piece, target)
     return [replace(polygon, **box.metadata()) for polygon in _mask_to_polygons(mask)]
+
+
+def _paint_piece(mask: NDArray, piece: SphericalRegion, target: Equirectangular) -> None:
+    """Test pixel centers only within a conservative cap around this cube-face box."""
+    box = piece.box
+    center, _ = piece.projection.unproject([(box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2])
+    # A cap smaller than a hemisphere contains the convex hull of its corners.
+    # Allow for the pixel-edge tolerance used by SphericalRegion.contains.
+    radius = np.deg2rad(float(np.max(angular_distance(center, piece.boundary(1))))) + 1e-7
+    (cx, cy), _ = target.project(center)
+    w, h = target.size
+    latitude = np.pi * (0.5 - cy / h)
+    if radius >= np.pi / 2:
+        mask |= piece.rasterize(target)
+        return
+    dy = radius * h / np.pi
+    top, bottom = max(0, int(np.floor(cy - dy))), min(h, int(np.ceil(cy + dy)))
+    if abs(latitude) + radius >= np.pi / 2:
+        columns = np.arange(w)
+    else:
+        half_angle = np.arcsin(min(1.0, np.sin(radius) / np.cos(latitude)))
+        dx = half_angle * w / (2 * np.pi)
+        left, right = int(np.floor(cx - dx)), int(np.ceil(cx + dx))
+        columns = np.arange(left, min(left + w, right)) % w
+    for start in range(top, bottom, 128):
+        stop = min(start + 128, bottom)
+        grid = np.meshgrid(columns + 0.5, np.arange(start, stop) + 0.5)
+        rays, _ = target.unproject(np.stack(grid, axis=-1))
+        mask[start:stop, columns] |= piece.contains(rays)
 
 
 def _owners(rays: NDArray) -> NDArray:

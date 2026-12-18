@@ -21,17 +21,23 @@ decoder integrations remain application examples with opt-in end-to-end tests.
 
 ## Experimental merging
 
-`ray360.experimental.spherical_iou` estimates solid-angle overlap using
-deterministic equal-area sphere samples. `spherical_nms` uses that estimate to
-suppress lower-scoring same-label regions. It uses score 1 for missing scores;
-provide comparable confidence values or avoid suppression. `class_agnostic=True`
+`ray360.experimental.spherical_iou` computes intersection over union by solid angle.
+It clips perspective boxes against spherical frustum planes, including boxes from
+different views. Panorama boxes sharing an orientation use analytic latitude bands
+and wrapped longitude intervals. For mixed projections or differently oriented
+panoramas, it integrates over the smaller region with deterministic area-weighted
+samples. Only this approximation depends on `samples` (default 65,536).
+
+`spherical_nms` uses the same overlap calculation to suppress lower-scoring
+same-label regions. It uses score 1 for missing scores. Provide comparable
+confidence values or avoid suppression. `class_agnostic=True`
 allows suppression across labels. Suppression uses overlap strictly above the
 threshold. No suppression runs automatically during extraction or mapping.
 
 The tests include overlapping detections from two different camera directions,
 class-aware suppression, and an analytic overlap reference. They do not measure
-detector accuracy on a labeled multi-view dataset. Small objects can receive zero
-sample hits. NMS does not join partial detections, perform tracking, or combine
+detector accuracy on a labeled multi-view dataset. A narrow intersection can
+still go unsampled in the approximate cases. NMS does not join partial detections, perform tracking, or combine
 segmentation masks. Treat these operations as experiments requiring application
 validation; they are excluded from the stable root API.
 

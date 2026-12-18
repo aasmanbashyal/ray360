@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from ray360 import Equirectangular, MapCache, Panorama, Perspective, ProjectionMap
+from ray360 import Equirectangular, MapCache, Panorama, Perspective, ProjectionMap, coverage_views
 from ray360.remap import sample
 
 
@@ -50,6 +50,37 @@ def test_nearest_preserves_boolean_and_large_integer_labels(dtype):
     np.testing.assert_array_equal(sample(image, grid, interpolation="nearest"), image)
     with pytest.raises(ValueError, match="nearest"):
         sample(image, grid)
+
+
+def test_cache_sizing_and_reuse():
+    targets = coverage_views(1024, 1024)
+    assert MapCache.for_views(targets).max_bytes == 216 * 1024**2 <= MapCache().max_bytes
+    small = coverage_views(32, 16)
+    cache = MapCache.for_views([*small, small[0]])
+    source = Equirectangular(64, 32)
+    first = [cache.get(source, target) for target in small]
+    assert cache.nbytes == cache.max_bytes
+    assert all(cache.get(source, t) is m for t, m in zip(small, first, strict=True))
+    with pytest.raises(TypeError):
+        MapCache.for_views([source])
+
+
+def test_repeated_view_scan_preserves_maps_that_fit(monkeypatch):
+    panorama = Panorama(np.zeros((32, 64), np.uint8))
+    targets = coverage_views(16, 16)
+    cache = MapCache.for_views(targets[:3])
+    list(panorama.views(iter(targets), cache=cache))
+    built = []
+    build = ProjectionMap.build
+
+    def counted(source, target):
+        built.append(target)
+        return build(source, target)
+
+    monkeypatch.setattr(ProjectionMap, "build", counted)
+    list(panorama.views(iter(targets), cache=cache))
+    assert built == targets[3:]
+    assert cache.nbytes == cache.max_bytes
 
 
 def test_cache_budget_disable_eviction_and_concurrency():

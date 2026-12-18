@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from .annotations import Box2D, SphericalRegion
+from .annotations import Box2D, SphericalRegion, _json_scalars
 from .projections import Equirectangular, Perspective
 from .remap import DEFAULT_CACHE, Interpolation, MapCache, ProjectionMap, sample, validate_image
 from .transforms import ViewTransform
@@ -81,8 +81,19 @@ class Panorama:
         cache: MapCache | None = DEFAULT_CACHE,
     ) -> Iterator[View]:
         """Yield one view at a time, reusing maps across frames when a cache is supplied."""
+        # Keep a reusable subset when a sequential scan would evict every map
+        # before its next frame. Do not materialize a potentially lazy iterable.
+        remaining = cache.max_bytes if cache is not None else 0
+        admitted: set[Perspective] = set()
         for target in targets:
-            yield self.view(target, interpolation=interpolation, cache=cache)
+            if cache is not None and target not in admitted:
+                cost = cache._map_bytes(target)
+                if cost <= remaining:
+                    admitted.add(target)
+                    remaining -= cost
+            yield self.view(
+                target, interpolation=interpolation, cache=cache if target in admitted else None
+            )
 
 
 @dataclass(frozen=True)
@@ -117,6 +128,20 @@ class View:
     def _resample(self, transform: ViewTransform, interpolation: Interpolation | None) -> View:
         mode = self.interpolation if interpolation is None else interpolation
         w, h = transform.size
+        if mode == self.interpolation and transform.scale == self.transform.scale:
+            # Identity and whole-pixel padding need no interpolation grid.
+            # Keep output writable and independent even when nothing moves.
+            x, y = (
+                new - old for new, old in zip(transform.offset, self.transform.offset, strict=True)
+            )
+            iw, ih = self.transform.size
+            if x.is_integer() and y.is_integer() and 0 <= x <= w - iw and 0 <= y <= h - ih:
+                if (iw, ih) == (w, h):
+                    output = self.image.copy()
+                else:
+                    output = np.zeros((h, w, *self.image.shape[2:]), dtype=self.image.dtype)
+                    output[int(y) : int(y) + ih, int(x) : int(x) + iw] = self.image
+                return replace(self, image=output, transform=transform)
         output = np.empty((h, w, *self.image.shape[2:]), dtype=self.image.dtype)
         for start in range(0, h, 128):
             stop = min(h, start + 128)
@@ -157,7 +182,7 @@ class View:
     def provenance(self) -> dict[str, Any]:
         return {
             "source_id": self.source_id,
-            "timestamp": self.timestamp,
+            "timestamp": _json_scalars(self.timestamp),
             "interpolation": self.interpolation,
             "transform": self.transform.to_dict(),
         }

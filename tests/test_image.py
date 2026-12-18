@@ -256,6 +256,18 @@ def test_outlines_do_not_mutate_input_or_connect_across_seam():
         overlay(image, [region], projection=Equirectangular(20, 10))
 
 
+@pytest.mark.parametrize("pitch,rows", [(90, slice(0, 30)), (-90, slice(-30, None))])
+@pytest.mark.parametrize("yaw", [0, 45, 103])
+def test_polar_cap_outlines_only_draw_the_visible_boundary(pitch, rows, yaw):
+    target = Equirectangular(360, 180, yaw=yaw)
+    region = SphericalRegion(Box2D(20, 20, 180, 180), Perspective(200, 200, pitch=pitch))
+    assert len(region.polygons(target)) == 1
+    assert region.rasterize(target)[rows].all()
+    drawn = overlay(np.zeros((180, 360, 3), np.uint8), [region], projection=target)
+    assert drawn.any()
+    assert not drawn[rows].any()
+
+
 def test_reverse_cross_draws_joined_outlines_without_an_internal_cube_edge():
     cross = np.zeros((96, 128, 3), np.uint8)
     target = Equirectangular(360, 180)

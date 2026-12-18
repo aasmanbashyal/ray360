@@ -168,5 +168,22 @@ def overlay(
             raise TypeError("Expected a box, rendered polygon or spherical region.")
         for polygon in polygons:
             points = [tuple(p) for p in polygon.vertices.tolist()]
-            draw.line(points + points[:1], fill=color, width=width)
+            points.append(points[0])
+            if isinstance(projection, Equirectangular) and not isinstance(annotation, Box2D):
+                # Closing segments on the seam or pole are for filling only.
+                vertices = np.asarray(points)
+                on_border = np.isclose(vertices, 0, atol=1e-8) | np.isclose(
+                    vertices, projection.size, rtol=0, atol=1e-8
+                )
+                skip = (
+                    on_border[:-1] & on_border[1:] & (np.abs(np.diff(vertices, axis=0)) < 1e-8)
+                ).any(axis=1)
+                start = 0
+                for end in np.flatnonzero(skip).tolist():
+                    if start < end:
+                        draw.line(points[start : end + 1], fill=color, width=width)
+                    start = end + 1
+                points = points[start:]
+            if len(points) > 1:
+                draw.line(points, fill=color, width=width)
     return np.array(base)

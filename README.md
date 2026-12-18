@@ -199,8 +199,10 @@ shows the decoder boundary and timestamp handling.
 
 `coverage_views()` defaults to 24 views covering the sphere. Select view size,
 field of view, and overlap using your application's accuracy and latency needs.
-The default shared map cache is capped at 128 MiB; that limit covers cached maps,
-not source images, output arrays, or temporary allocations.
+The shared cache grows on demand up to 256 MiB. The 24 default directions at
+1024 × 1024 use 216 MiB. Use `MapCache.for_views(targets)` to size a cache for
+one source projection, or `MapCache(max_bytes=...)` to set a tighter limit.
+Source images, output arrays, and temporary allocations use additional memory.
 
 ## Behavior to know
 
@@ -212,8 +214,9 @@ not source images, output arrays, or temporary allocations.
   Its exported rectangles are approximate. Use `rasterize()` for membership at pixel centers.
 - Projection conversion resamples pixels and may lose detail. Geometry tests do
   not establish detector accuracy or camera calibration.
-- `ray360.experimental` contains sampled spherical IoU and NMS. Small objects may
-  receive zero sampled overlap. These functions are outside the supported root API.
+- `ray360.experimental` contains spherical IoU and NMS. Perspective boxes use
+  geometric intersection. Mixed projections and differently oriented panorama
+  pairs use approximate overlap. These functions are outside the supported root API.
 
 Ray360 is an early `0.x` library. API changes will be described in the
 [changelog](https://github.com/aasmanbashyal/ray360/blob/main/docs/changelog.md).
